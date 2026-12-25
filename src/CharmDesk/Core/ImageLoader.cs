@@ -18,6 +18,13 @@ namespace CharmDesk.Core;
 /// </summary>
 public static class ImageLoader
 {
+    /// <summary>Everything WPF's decoders throw for a file that is missing, locked, damaged or not
+    /// an image at all. FileFormatException is the easy one to miss: it derives from FormatException,
+    /// not IOException, so a corrupt PNG used to escape the handler below.</summary>
+    private static bool IsLoadFailure(Exception ex) => ex is IOException or UnauthorizedAccessException
+        or NotSupportedException or FormatException or ArgumentException or OverflowException
+        or InvalidOperationException or System.Runtime.InteropServices.COMException;
+
     /// <summary>Returns null (and logs) if the file can't be loaded as an image after a few
     /// short retries for a transient lock (e.g. antivirus scanning a freshly-written file).
     ///
@@ -63,7 +70,7 @@ public static class ImageLoader
                 bmp.Freeze();
                 return bmp;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            catch (Exception ex) when (IsLoadFailure(ex))
             {
                 if (attempt == maxAttempts)
                 {
@@ -109,7 +116,7 @@ public static class ImageLoader
                 nativePixelWidth = native;
                 return bmp;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            catch (Exception ex) when (IsLoadFailure(ex))
             {
                 if (attempt == maxAttempts)
                 {

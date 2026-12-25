@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Text.Json.Serialization;
 
 namespace CharmDesk.Core.Models;
@@ -43,6 +45,55 @@ public sealed class CharmManifest
 
     [JsonIgnore]
     public string? SourceDirectory { get; set; }
+
+    /// <summary>
+    /// Repairs anything a hand-edited or downloaded manifest can get wrong, so the rest of the app
+    /// never has to second-guess one. JSON can put null in any of these fields and any number in
+    /// the numeric ones, and a single bad charm used to stop CharmDesk from starting at all.
+    /// Ranges are deliberately a little wider than the Charm Manager's sliders.
+    /// </summary>
+    public void Normalize()
+    {
+        Id ??= "";
+        Name = string.IsNullOrWhiteSpace(Name) ? Id : Name;
+        Description ??= "";
+        Category = string.IsNullOrWhiteSpace(Category) ? "Uncategorized" : Category;
+        Image = SafeAssetName(Image, "charm.png");
+        Thumbnail = SafeAssetName(Thumbnail, "thumbnail.png");
+        if (!Enum.IsDefined(ReactionStyle)) ReactionStyle = ReactionStyle.Default;
+        DisplayScale = Finite(DisplayScale, 0.3, 3.0, 1.0);
+
+        Physics ??= new CharmPhysicsSettings();
+        Physics.StringLength = Finite(Physics.StringLength, 20, 400, 120);
+        Physics.Gravity = Finite(Physics.Gravity, 100, 4000, 980);
+        Physics.Damping = Finite(Physics.Damping, 0.3, 0.995, 0.92);
+        Physics.Stiffness = Finite(Physics.Stiffness, 0.01, 1.0, 0.15);
+        Physics.Mass = Finite(Physics.Mass, 0.15, 10, 1.0);
+
+        if (ClockFace?.Digital is { } digital)
+        {
+            digital.X = Finite(digital.X, 0, 20000, 0);
+            digital.Y = Finite(digital.Y, 0, 20000, 0);
+            digital.Width = Finite(digital.Width, 1, 20000, 100);
+            digital.Height = Finite(digital.Height, 1, 20000, 100);
+            digital.TimeColor ??= "#5FD4FF";
+            digital.DateColor ??= "#3E8FB0";
+        }
+    }
+
+    /// <summary>Asset paths must stay inside the charm's own folder. A manifest is untrusted input:
+    /// an absolute or network path here would have CharmDesk open files elsewhere on the PC, or
+    /// contact another machine, just by listing the charm.</summary>
+    private static string SafeAssetName(string? value, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return fallback;
+        var unsafePath = Path.IsPathRooted(value) || value.Contains("..") || value.Contains(':');
+        var name = unsafePath ? Path.GetFileName(value.Replace(':', '_')) : value;
+        return string.IsNullOrWhiteSpace(name) || name == ".." ? fallback : name;
+    }
+
+    private static double Finite(double value, double min, double max, double fallback) =>
+        double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
 }
 
 /// <summary>Optional live-rendered overlay for a charm - currently just a digital time readout,

@@ -54,6 +54,17 @@ public sealed class InteractionSystem
         }
     }
 
+    /// <summary>The pointer left the charm's surface altogether. Outside it the overlay gets no
+    /// mouse messages at all, so without this <see cref="IsHovering"/> stayed true forever and the
+    /// hover greeting only ever played once.</summary>
+    public void OnMouseLeave()
+    {
+        if (IsGrabbing || !IsHovering) return;
+        IsHovering = false;
+        _behavior.OnHoverExit(_engine);
+        HoverChanged?.Invoke(false);
+    }
+
     public bool TryBeginGrab(double localX, double localY)
     {
         if (!HitTest(localX, localY))

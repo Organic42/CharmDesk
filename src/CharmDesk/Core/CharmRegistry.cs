@@ -91,6 +91,7 @@ public sealed class CharmRegistry
                 if (manifest is null || string.IsNullOrWhiteSpace(manifest.Id))
                     continue;
 
+                manifest.Normalize();
                 manifest.SourceDirectory = dir;
                 result.Add(new CharmPackage(manifest, dir));
             }
@@ -164,45 +165,103 @@ public sealed class CharmRegistry
     public CharmPackage ImportPack(string zipPath)
     {
         using var archive = ZipFile.OpenRead(zipPath);
+        if (archive.Entries.Count > MaxPackEntries)
+            throw new InvalidDataException("This doesn't look like a charm pack - it has too many files inside.");
         var manifestEntry = archive.GetEntry("manifest.json")
             ?? throw new InvalidDataException("This doesn't look like a charm pack - no manifest.json inside.");
 
         CharmManifest manifest;
-        using (var stream = manifestEntry.Open())
-        using (var reader = new StreamReader(stream))
+        using (var buffer = new MemoryStream())
         {
+            CopyEntry(manifestEntry, buffer, MaxManifestBytes);
+            buffer.Position = 0;
+            using var reader = new StreamReader(buffer);
             manifest = JsonSerializer.Deserialize<CharmManifest>(reader.ReadToEnd(), JsonOptions)
                 ?? throw new InvalidDataException("This charm pack's manifest.json couldn't be read.");
         }
+        manifest.Normalize();
 
-        if (archive.GetEntry(manifest.Image) is null)
-            throw new InvalidDataException($"This charm pack is missing its image ({manifest.Image}).");
+        var imageEntry = archive.GetEntry(manifest.Image)
+            ?? throw new InvalidDataException($"This charm pack is missing its image ({manifest.Image}).");
+        var thumbEntry = archive.GetEntry(manifest.Thumbnail);
 
-        manifest.Id = UniqueId(string.IsNullOrWhiteSpace(manifest.Id) ? "charm" : manifest.Id);
+        manifest.Id = CreateUniqueId(manifest.Id);
         var dir = Path.Combine(CharmsDirectory, manifest.Id);
         System.IO.Directory.CreateDirectory(dir);
-
-        foreach (var entry in archive.Entries)
+        try
         {
-            if (string.IsNullOrEmpty(entry.Name)) continue; // skip directory entries
-            entry.ExtractToFile(Path.Combine(dir, entry.Name), overwrite: true);
-        }
+            // Only the files the manifest names are taken. A pack comes from a stranger, so nothing
+            // else in it has any business being written to disk.
+            manifest.Image = ExtractImage(imageEntry, dir);
+            manifest.Thumbnail = thumbEntry is null || thumbEntry == imageEntry
+                ? manifest.Image
+                : ExtractImage(thumbEntry, dir);
 
-        var package = new CharmPackage(manifest, dir);
-        Save(package); // re-write manifest.json in case the id above got deduplicated
-        return package;
+            var package = new CharmPackage(manifest, dir);
+            Save(package);
+            return package;
+        }
+        catch
+        {
+            // Never leave half a charm behind: it would show up in the library as a broken card.
+            try { System.IO.Directory.Delete(dir, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Log("CharmRegistry.ImportPack cleanup", ex); }
+            throw;
+        }
     }
 
-    /// <summary>Returns <paramref name="preferred"/> if it's free, otherwise the first
-    /// "preferred-2", "preferred-3", ... that doesn't already exist.</summary>
-    private string UniqueId(string preferred)
+    private const int MaxPackEntries = 200;
+    private const long MaxManifestBytes = 1024 * 1024;
+    private const long MaxImageBytes = 32 * 1024 * 1024;
+
+    private static string ExtractImage(ZipArchiveEntry entry, string dir)
     {
-        if (!System.IO.Directory.Exists(Path.Combine(CharmsDirectory, preferred)))
-            return preferred;
-        var n = 1;
-        string candidate;
-        do { candidate = $"{preferred}-{++n}"; }
-        while (System.IO.Directory.Exists(Path.Combine(CharmsDirectory, candidate)));
+        var name = Path.GetFileName(entry.Name);
+        if (!name.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Charm packs can only contain PNG images.");
+        using var file = File.Create(Path.Combine(dir, name));
+        CopyEntry(entry, file, MaxImageBytes);
+        return name;
+    }
+
+    /// <summary>Counts the bytes actually unpacked rather than trusting the size the zip claims,
+    /// which is how a tiny download expands until it fills the disk.</summary>
+    private static void CopyEntry(ZipArchiveEntry entry, Stream destination, long limit)
+    {
+        using var source = entry.Open();
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (total > limit) throw new InvalidDataException("This charm pack is too large to import.");
+            destination.Write(buffer, 0, read);
+        }
+    }
+
+    /// <summary>Turns any text (a charm's name, or the id in someone else's pack) into an id that
+    /// is safe to use as a folder name and not already taken: letters, digits, '-' and '_' only,
+    /// so it can never point outside the charms folder, with "-2", "-3"... added if needed.</summary>
+    public string CreateUniqueId(string? preferred)
+    {
+        var slug = new string((preferred ?? "").Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-').ToArray());
+        while (slug.Contains("--")) slug = slug.Replace("--", "-");
+        if (slug.Length > 48) slug = slug[..48];
+        slug = slug.Trim('-');
+        if (slug.Length == 0) slug = "charm";
+        // Windows reserves these names in every folder; creating one fails or opens a device.
+        if (ReservedNames.Contains(slug)) slug = "charm-" + slug;
+
+        var taken = new HashSet<string>(LoadAll().Select(p => p.Manifest.Id), StringComparer.OrdinalIgnoreCase);
+        var candidate = slug;
+        for (var n = 2; taken.Contains(candidate) || System.IO.Directory.Exists(Path.Combine(CharmsDirectory, candidate)); n++)
+            candidate = $"{slug}-{n}";
         return candidate;
     }
+
+    private static readonly HashSet<string> ReservedNames = new(
+        new[] { "CON", "PRN", "AUX", "NUL" }
+            .Concat(Enumerable.Range(1, 9).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" })),
+        StringComparer.OrdinalIgnoreCase);
 }

@@ -61,6 +61,12 @@ public partial class SettingsWindow : Window
 
     private void InitializeTipJar()
     {
+        if (!TipJarManager.IsAvailable)
+        {
+            TipJarCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         _tipButtonTiers[TipSmallButton] = TipTier.Small;
         _tipButtonTiers[TipMediumButton] = TipTier.Medium;
         _tipButtonTiers[TipLargeButton] = TipTier.Large;
@@ -102,7 +108,7 @@ public partial class SettingsWindow : Window
         foreach (var b in _tipButtonTiers.Keys) b.IsEnabled = false;
         TipStatusText.Text = "Opening the Store checkout...";
 
-        var result = await TipJarManager.RequestTipAsync(tier);
+        var result = await TipJarManager.RequestTipAsync(tier, new System.Windows.Interop.WindowInteropHelper(this).Handle);
         TipStatusText.Text = result.Outcome switch
         {
             TipOutcome.Succeeded => result.Message ?? "Thank you!",

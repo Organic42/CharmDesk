@@ -7,6 +7,7 @@ namespace CharmDesk.Persistence;
 /// never be the thing that brings the app down.</summary>
 public static class Logger
 {
+    private const long MaxLogBytes = 1024 * 1024;
     private static string? _logPath;
 
     public static void Initialize(string dataDirectory)
@@ -16,6 +17,11 @@ public static class Logger
             var logsDir = Path.Combine(dataDirectory, "logs");
             Directory.CreateDirectory(logsDir);
             _logPath = Path.Combine(logsDir, "charmdesk.log");
+
+            // Nothing else ever trims this file, and the app can run for years.
+            var info = new FileInfo(_logPath);
+            if (info.Exists && info.Length > MaxLogBytes)
+                File.Move(_logPath, Path.Combine(logsDir, "charmdesk.old.log"), overwrite: true);
         }
         catch
         {

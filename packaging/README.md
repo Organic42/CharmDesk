@@ -10,9 +10,15 @@ cd packaging
 .\build-msix.ps1
 ```
 
-This publishes CharmDesk (framework-dependent, matching the app's default), assembles it with
-`Package.appxmanifest` and `Assets/`, packs it into `_out/CharmDesk.msix`, and signs it with a
-local self-signed test certificate (created on first run, reused after that).
+This publishes CharmDesk self-contained, checks that nothing is missing and the versions match, and
+writes two packages to `_out/`:
+
+- **`CharmDesk_<version>_x64_STORE.msix`** - unsigned. Upload this one to Partner Center.
+- **`CharmDesk.msix`** - the same package signed with a local test certificate (created on first
+  run), for installing on your own PC.
+
+It has to be self-contained: the Store doesn't install the .NET Desktop Runtime for MSIX apps, so a
+framework-dependent package only starts on PCs that already happen to have it.
 
 ## Installing it locally
 
@@ -30,18 +36,20 @@ Add-AppxPackage -Path ".\_out\CharmDesk.msix"
 `Import-PfxCertificate -FilePath .\CharmDesk-test.pfx -CertStoreLocation Cert:\LocalMachine\Root
 -Password (ConvertTo-SecureString "charmdesk-local-test" -AsPlainText -Force)` instead.)
 
-To uninstall: `Get-AppxPackage Organic42.CharmDesk | Remove-AppxPackage`
+To uninstall: `Get-AppxPackage DelusionalWorks.CharmDesk | Remove-AppxPackage`
 
-## Before submitting to the Microsoft Store
+## Submitting to the Microsoft Store
 
-1. Reserve the app name in [Partner Center](https://partner.microsoft.com/dashboard) - this
-   assigns the real `Identity/Name` and `Identity/Publisher` values.
-2. Update those two attributes in `Package.appxmanifest` (see the comment at the top of that
-   file). The placeholder values here (`Organic42.CharmDesk` / `CN=Organic42`) are for local
-   testing only.
-3. You don't need to sign the submission yourself - Partner Center re-signs on certification.
-   Build with `.\build-msix.ps1` and skip (or ignore) the signing step, or use `dotnet publish`
-   with an `.msixupload` target if you set up the full Windows Application Packaging Project in
-   Visual Studio instead of this script.
-4. Store-listing assets (screenshots, feature graphic, privacy policy URL) are separate from the
-   package itself and are uploaded directly in Partner Center.
+The package identity is already the real one Partner Center issued for CharmDesk (publisher
+Delusional_Works).
+
+1. Bump the version in **both** `src/CharmDesk/CharmDesk.csproj` and `Package.appxmanifest`. Every
+   submission needs a higher version, and the last of the four numbers must stay 0.
+2. Run `build-msix.ps1`, then install and try `_out/CharmDesk.msix`.
+3. Optional but recommended, from an **administrator** PowerShell:
+
+   ```powershell
+   & "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe" test -appxpackagepath "<full path>\CharmDesk.msix" -reportoutputpath "$env:USERPROFILE\Desktop\wack.xml"
+   ```
+4. In [Partner Center](https://partner.microsoft.com/dashboard), open CharmDesk, start a submission,
+   upload the `_STORE.msix`, and fill in the pages from `store-listing.md`.

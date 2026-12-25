@@ -49,12 +49,16 @@ public sealed class SettingsManager
                 var json = File.ReadAllText(SettingsPath);
                 var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
                 if (loaded is not null)
+                {
+                    loaded.Normalize();
                     return loaded;
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             // Fall through to defaults; a corrupt settings file should never block startup.
+            Logger.Log("SettingsManager.Load", ex);
         }
         return new AppSettings();
     }
@@ -64,7 +68,11 @@ public sealed class SettingsManager
         try
         {
             var json = JsonSerializer.Serialize(Current, JsonOptions);
-            File.WriteAllText(SettingsPath, json);
+            // Written beside the real file and swapped in, so a power cut or a forced shutdown
+            // mid-write can't leave a half-written settings.json and lose everything in it.
+            var temp = SettingsPath + ".tmp";
+            File.WriteAllText(temp, json);
+            File.Move(temp, SettingsPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

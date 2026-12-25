@@ -34,6 +34,8 @@ public partial class AboutWindow : Window
             version = "1.0.0";
         VersionText.Text = $"version {version}";
 
+        if (!Commerce.TipJarManager.IsAvailable) SupportButton.Visibility = Visibility.Collapsed;
+
         ShowDecorativeCharm(app.Registry);
     }
 

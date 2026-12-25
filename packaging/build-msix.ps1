@@ -1,12 +1,14 @@
 <#
 .SYNOPSIS
-    Builds CharmDesk.msix for local sideload testing (framework-dependent, matching the app's
-    default publish shape). Also signs it with a local self-signed test certificate so it can
-    actually be installed without a Store/Partner-Center-issued certificate.
+    Builds two copies of the CharmDesk MSIX package into _out:
+      CharmDesk_<version>_x64_STORE.msix  unsigned - upload this one to Partner Center
+      CharmDesk.msix                      signed with a local test certificate - install this one
+                                          on your own PC to test
 
 .NOTES
-    This is for LOCAL TESTING ONLY. A real Store submission uses an .msixupload produced the
-    same way but does NOT need to be signed here - Partner Center signs it during certification.
+    Self-contained on purpose: the Store does not install the .NET Desktop Runtime for an MSIX,
+    so a framework-dependent package would not start on a PC that doesn't happen to have it.
+    Partner Center signs the uploaded package itself during certification.
     See the notice at the top of Package.appxmanifest before changing Identity/Publisher.
 #>
 
@@ -42,13 +44,28 @@ $certSubject = "CN=DA524898-B8B3-4F9F-8851-8835755138A5" # must match Package.ap
 $pfxPath    = Join-Path $PSScriptRoot "CharmDesk-test.pfx"
 $pfxPassword = "charmdesk-local-test"
 
-Write-Host "== 1/5: Publishing CharmDesk (framework-dependent, packaged flavor) ==" -ForegroundColor Cyan
+Write-Host "== 1/5: Publishing CharmDesk (self-contained, packaged flavor) ==" -ForegroundColor Cyan
 if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force }
 New-Item -ItemType Directory -Path $stagingDir | Out-Null
 # PackagedBuild=true switches to the Windows SDK TFM so Windows.ApplicationModel.StartupTask
 # is available - see the comment block in CharmDesk.csproj. Only the MSIX build needs it.
-dotnet publish $srcProj -c Release -p:PackagedBuild=true -o $stagingDir
+dotnet publish $srcProj -c Release -r win-x64 --self-contained true -p:PackagedBuild=true `
+    -p:PublishReadyToRun=true -p:DebugType=None -p:DebugSymbols=false -o $stagingDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+
+# Content files have been seen to go missing from publish output on this machine, and a charm
+# without its image is not something to find out about from a Store review.
+$charmSrc = Join-Path $repoRoot "charms"
+$missing = Get-ChildItem $charmSrc -Recurse -File | Where-Object {
+    -not (Test-Path (Join-Path $stagingDir ("charms\" + $_.FullName.Substring($charmSrc.Length + 1)))) }
+foreach ($f in "CharmDesk.exe", "coreclr.dll", "wpfgfx_cor3.dll") {
+    if (-not (Test-Path (Join-Path $stagingDir $f))) { $missing += $f }
+}
+if ($missing) { throw "Payload incomplete, re-run (usually transient). Missing: $($missing -join ', ')" }
+
+$appVersion = (Get-Item (Join-Path $stagingDir "CharmDesk.exe")).VersionInfo.FileVersion
+$pkgVersion = ([xml](Get-Content (Join-Path $PSScriptRoot "Package.appxmanifest"))).Package.Identity.Version
+if ($appVersion -ne $pkgVersion) { throw "Version mismatch: exe is $appVersion, Package.appxmanifest says $pkgVersion" }
 
 Write-Host "== 2/5: Assembling package layout ==" -ForegroundColor Cyan
 Copy-Item (Join-Path $PSScriptRoot "Package.appxmanifest") (Join-Path $stagingDir "AppxManifest.xml") -Force
@@ -61,6 +78,8 @@ if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
 New-Item -ItemType Directory -Path $outDir | Out-Null
 & $makeappx pack /d $stagingDir /p $msixPath /o
 if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed" }
+$storePath = Join-Path $outDir "CharmDesk_${pkgVersion}_x64_STORE.msix"
+Copy-Item $msixPath $storePath
 
 Write-Host "== 4/5: Preparing local test certificate ==" -ForegroundColor Cyan
 $existingCert = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq $certSubject } | Select-Object -First 1
@@ -87,5 +106,6 @@ Write-Host "== 5/5: Signing package ==" -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { throw "signtool sign failed" }
 
 Write-Host ""
-Write-Host "Built and signed: $msixPath" -ForegroundColor Green
+Write-Host "Upload to Partner Center: $storePath" -ForegroundColor Green
+Write-Host "Signed for local testing:  $msixPath" -ForegroundColor Green
 Write-Host "Install locally with:  Add-AppxPackage -Path `"$msixPath`"" -ForegroundColor Green

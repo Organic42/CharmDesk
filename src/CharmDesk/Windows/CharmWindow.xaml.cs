@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,6 +29,7 @@ public partial class CharmWindow : Window
     private const double AttachPointFractionY = 0.11;
     private const double AnchorHitRadius = 14;
     private const int WM_DPICHANGED = 0x02E0;
+    private const int WM_DISPLAYCHANGE = 0x007E;
     private const int WM_NCHITTEST = 0x0084;
     private const int HTCLIENT = 1;
     private const int HTTRANSPARENT = -1;
@@ -108,6 +110,7 @@ public partial class CharmWindow : Window
         // since AllowsTransparency would force the very UpdateLayeredWindow presentation that
         // mode exists to bypass.
         AllowsTransparency = !App.UseDwmTransparency;
+        Topmost = Settings.AlwaysOnTop;
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
     }
@@ -148,7 +151,24 @@ public partial class CharmWindow : Window
             StopRendering();
             _idleTimer?.Stop();
             _clockTimer?.Stop();
+            _relayoutTimer?.Stop();
         };
+    }
+
+    private DispatcherTimer? _relayoutTimer;
+
+    /// <summary>Re-hangs the charm once a display change has settled. Windows sends several of these
+    /// messages while a monitor is being plugged in, removed or rescaled, and the first ones arrive
+    /// before the new screen layout can be read, so this waits for a quiet moment.</summary>
+    private void ScheduleRelayout()
+    {
+        if (_relayoutTimer is null)
+        {
+            _relayoutTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _relayoutTimer.Tick += (_, _) => { _relayoutTimer!.Stop(); LayoutAndPosition(); };
+        }
+        _relayoutTimer.Stop();
+        _relayoutTimer.Start();
     }
 
     /// <summary>
@@ -194,6 +214,13 @@ public partial class CharmWindow : Window
         if (msg == WM_DPICHANGED)
         {
             LayoutAndPosition();
+            ScheduleRelayout(); // WPF resizes the window itself after this message; have the last word
+        }
+        else if (msg == WM_DISPLAYCHANGE)
+        {
+            // Without this, unplugging a monitor or changing resolution could strand the charm
+            // somewhere off-screen until CharmDesk was restarted.
+            ScheduleRelayout();
         }
 
         // Answering this ourselves does two jobs at once.
@@ -231,6 +258,7 @@ public partial class CharmWindow : Window
         RootCanvas.MouseLeftButtonUp += OnMouseUp;
         RootCanvas.MouseRightButtonDown += OnMouseRightButtonDown;
         RootCanvas.MouseWheel += OnMouseWheel;
+        RootCanvas.MouseLeave += (_, _) => _interaction.OnMouseLeave();
         RootCanvas.LostMouseCapture += (_, _) =>
         {
             _anchorDragging = false;
@@ -387,18 +415,20 @@ public partial class CharmWindow : Window
     private void UpdateClockText()
     {
         var now = DateTime.Now;
-        ClockTimeText.Text = now.ToString(Settings.Use24HourClock ? "HH:mm" : "h:mm tt");
+        // Invariant on purpose: the clock's pixel font only has Latin letters, and several cultures
+        // have no AM/PM text at all, which would make the 12-hour clock ambiguous.
+        ClockTimeText.Text = now.ToString(Settings.Use24HourClock ? "HH:mm" : "h:mm tt", CultureInfo.InvariantCulture);
         // ClockDateBox (the Viewbox) is what SetupClockFace actually toggles for ShowDate -
         // ClockDateText's own Visibility is never set and stays at its XAML default of Visible,
         // so checking that instead would never skip this regardless of ShowDate.
         if (ClockDateBox.Visibility == Visibility.Visible)
-            ClockDateText.Text = now.ToString("ddd d").ToUpperInvariant();
+            ClockDateText.Text = now.ToString("ddd d", CultureInfo.InvariantCulture).ToUpperInvariant();
     }
 
     private static SolidColorBrush ParseBrush(string hex)
     {
-        try { return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
-        catch (FormatException) { return new SolidColorBrush(Colors.White); }
+        try { return ColorConverter.ConvertFromString(hex) is Color color ? new SolidColorBrush(color) : Brushes.White; }
+        catch (Exception ex) when (ex is FormatException or NotSupportedException) { return Brushes.White; }
     }
 
     /// <summary>Sizes the overlay to fit the full swing arc and places it over the configured
@@ -478,10 +508,9 @@ public partial class CharmWindow : Window
             return;
         }
 
-        var isOverCharm = _interaction.HitTest(pos.X, pos.Y) || (e.OriginalSource is DependencyObject dep && CharmVisual.IsAncestorOf(dep));
-        if (isOverCharm)
+        // Capture only if the grab actually started - capturing without one would never be released.
+        if (_interaction.TryBeginGrab(pos.X, pos.Y))
         {
-            _interaction.TryBeginGrab(pos.X, pos.Y);
             RootCanvas.Background = DragCaptureBrush;
             RootCanvas.CaptureMouse();
             EnsureTimerRunning();
@@ -560,9 +589,11 @@ public partial class CharmWindow : Window
     private void UpdateAnchorDrag()
     {
         var screenX = PointToScreen(Mouse.GetPosition(this)).X;
-        var dx = screenX - _anchorDragStartScreenX;
         var screen = MonitorHelper.FindByDeviceName(Settings.MonitorDeviceName) ?? MonitorHelper.PrimaryScreen;
         var dpiScale = MonitorHelper.GetDpiScale(_hwnd);
+        // PointToScreen gives real pixels but Left is in scaled units, so at 150% scaling the charm
+        // used to slide half as far again as the cursor did.
+        var dx = (screenX - _anchorDragStartScreenX) / dpiScale;
         var boundsDip = MonitorHelper.BoundsToDip(screen.Bounds, dpiScale);
 
         var newLeft = _anchorDragStartLeft + dx;
