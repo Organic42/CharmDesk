@@ -44,7 +44,10 @@ public partial class CharmLibraryWindow : Window
         InitializeComponent();
         // Fixed design sizes overflow small laptop screens once display scaling is on.
         WindowSizing.KeepOnScreen(this);
-        Activated += (_, _) => RebuildCards();
+        // Rebuilt when something changes, not every time the window gets focus: that threw away
+        // keyboard focus and re-read every charm image on each click back into the window.
+        _app.CharmsChanged += RebuildCards;
+        Closed += (_, _) => _app.CharmsChanged -= RebuildCards;
         RebuildCards();
     }
 
@@ -75,7 +78,7 @@ public partial class CharmLibraryWindow : Window
     {
         var hash = 0;
         foreach (var c in category) hash = hash * 31 + c;
-        var index = Math.Abs(hash) % TagPalette.Length;
+        var index = (hash & int.MaxValue) % TagPalette.Length;
         return TagPalette[index];
     }
 
@@ -95,7 +98,7 @@ public partial class CharmLibraryWindow : Window
         var tag = new Border
         {
             Background = new SolidColorBrush(tagBg),
-            CornerRadius = new CornerRadius(999),
+            CornerRadius = new CornerRadius(11),
             Padding = new Thickness(10, 4, 10, 4),
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 0, 0, 10),
@@ -142,26 +145,28 @@ public partial class CharmLibraryWindow : Window
             Foreground = Brushes.White,
             BorderBrush = lineBrush,
         };
-        primary.Click += (_, _) => { _app.ActivateCharm(manifest.Id); RebuildCards(); };
+        // A charm switched off in the Charm Manager would only be swapped out again on next launch.
+        primary.IsEnabled = manifest.Enabled;
+        primary.Click += (_, _) => _app.ActivateCharm(manifest.Id);
 
-        var previewButton = new Button { Content = "\U0001F441 Preview", Style = (Style)FindResource("IconButton"), Margin = new Thickness(0, 0, 4, 0) };
+        var previewButton = new Button { Content = "\U0001F441 Preview", Style = (Style)FindResource("IconButton"), Padding = new Thickness(5, 4, 5, 4) };
         previewButton.Click += (_, _) => new CharmPreviewWindow(package) { Owner = this }.Show();
 
-        var editButton = new Button { Content = "✎ Edit", Style = (Style)FindResource("IconButton"), Margin = new Thickness(0, 0, 4, 0) };
+        var editButton = new Button { Content = "✎ Edit", Style = (Style)FindResource("IconButton"), Padding = new Thickness(5, 4, 5, 4) };
         editButton.Click += (_, _) =>
         {
             var manager = new CharmManagerWindow(_app, package) { Owner = this };
             manager.ShowDialog();
-            RebuildCards();
         };
 
-        var exportButton = new Button { Content = "⤓", Style = (Style)FindResource("IconButton"), ToolTip = "Export as a .zip charm pack" };
+        var exportButton = new Button { Content = "⤓", Style = (Style)FindResource("IconButton"), Padding = new Thickness(5, 4, 5, 4), ToolTip = "Export as a .zip charm pack" };
         AutomationProperties.SetName(exportButton, $"Export {manifest.Name} as a charm pack");
         exportButton.Click += (_, _) => ExportPack(package);
 
         var secondaryRow = new Grid();
-        secondaryRow.ColumnDefinitions.Add(new ColumnDefinition());
-        secondaryRow.ColumnDefinitions.Add(new ColumnDefinition());
+        // Sized to their labels - equal thirds of a 200px card cut "Preview" and "Edit" short.
+        secondaryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        secondaryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         secondaryRow.ColumnDefinitions.Add(new ColumnDefinition());
         Grid.SetColumn(previewButton, 0);
         Grid.SetColumn(editButton, 1);
@@ -269,7 +274,6 @@ public partial class CharmLibraryWindow : Window
         {
             var manager = new CharmManagerWindow(_app) { Owner = this };
             manager.ShowDialog();
-            RebuildCards();
         }
         card.MouseLeftButtonUp += (_, _) => OpenImporter();
         card.KeyDown += (_, e) =>
@@ -363,9 +367,13 @@ public partial class CharmLibraryWindow : Window
         {
             try
             {
-                _app.Registry.ImportPack(file);
+                var imported = _app.Registry.ImportPack(file);
+                if (ImageLoader.TryLoad(imported.ImagePath, "CharmLibraryWindow.Drop", decodePixelWidth: 128) is null)
+                {
+                    _app.Registry.Delete(imported);
+                    throw new InvalidDataException("This charm pack's image is damaged or isn't a real PNG.");
+                }
                 _app.RefreshAfterLibraryChange();
-                RebuildCards();
             }
             catch (Exception ex) when (ex is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
             {
@@ -380,7 +388,6 @@ public partial class CharmLibraryWindow : Window
         {
             var manager = new CharmManagerWindow(_app, initialImagePath: file) { Owner = this };
             manager.ShowDialog();
-            RebuildCards();
         }
     }
 }

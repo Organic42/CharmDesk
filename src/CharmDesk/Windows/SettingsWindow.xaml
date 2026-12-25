@@ -53,7 +53,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+            <Border x:Name="TipJarCard" Style="{StaticResource CardBorder}" Margin="0,0,0,14">
                 <StackPanel>
                     <TextBlock Text="Support CharmDesk" Style="{StaticResource Label}"/>
                     <TextBlock TextWrapping="Wrap" Margin="0,2,0,12" FontSize="12"

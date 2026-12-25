@@ -136,8 +136,8 @@ dotnet publish CharmDesk/CharmDesk.csproj -c Release -o ./out
 ```
 
 This produces a framework-dependent build (a few MB, requires the .NET 8 Desktop Runtime on the
-target machine) — the right shape for Microsoft Store distribution, where the runtime ships as
-an automatic dependency.
+target machine). The downloads and the Microsoft Store package are built self-contained instead, so
+they run on any PC: see [packaging/](packaging/).
 
 ## How it's built
 

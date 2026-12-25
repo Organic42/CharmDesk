@@ -290,6 +290,13 @@ public partial class CharmManagerWindow : Window
             return;
         }
 
+        if (PreviewImage.Source is null)
+        {
+            MessageBox.Show(this, "That image couldn't be opened. It may be damaged, or not really a PNG - please pick another.",
+                "CharmDesk", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         var manifest = _editing?.Manifest ?? new CharmManifest();
         manifest.Name = NameBox.Text.Trim();
         manifest.Description = DescriptionBox.Text.Trim();
@@ -307,7 +314,7 @@ public partial class CharmManagerWindow : Window
         {
             if (_editing is null)
             {
-                manifest.Id = GenerateUniqueId(manifest.Name);
+                manifest.Id = _app.Registry.CreateUniqueId(manifest.Name.ToLowerInvariant());
                 _app.Registry.Import(manifest, _selectedImagePath, _selectedThumbPath);
             }
             else
@@ -334,23 +341,8 @@ public partial class CharmManagerWindow : Window
             return;
         }
 
-        _app.RefreshAfterLibraryChange();
-        _app.ApplySettingsToCharm();
+        _app.RefreshAfterLibraryChange(manifest.Id);
         Close();
-    }
-
-    private string GenerateUniqueId(string name)
-    {
-        var slug = new string(name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray());
-        while (slug.Contains("--")) slug = slug.Replace("--", "-");
-        slug = slug.Trim('-');
-        if (string.IsNullOrEmpty(slug)) slug = "charm";
-
-        var candidate = slug;
-        var n = 1;
-        while (_app.Registry.Find(candidate) is not null)
-            candidate = $"{slug}-{++n}";
-        return candidate;
     }
 
     private void DeleteButton_Click(object sender, RoutedEventArgs e)

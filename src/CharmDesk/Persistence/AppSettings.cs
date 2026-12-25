@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace CharmDesk.Persistence;
@@ -29,4 +30,18 @@ public sealed class AppSettings
     public double AnchorXFraction { get; set; } = 0.92;
 
     public double AnchorTopMargin { get; set; } = 8;
+
+    /// <summary>Pulls hand-edited or damaged values back into the ranges the Settings window
+    /// allows, so a bad settings.json can't put the charm off-screen or break startup.</summary>
+    public void Normalize()
+    {
+        PhysicsIntensity = Finite(PhysicsIntensity, 0.2, 2.0, 1.0);
+        CharmScale = Finite(CharmScale, 0.4, 2.5, 1.0);
+        AnchorXFraction = Finite(AnchorXFraction, 0, 1, 0.92);
+        AnchorTopMargin = Finite(AnchorTopMargin, 0, 200, 8);
+        DeletedCharmIds ??= new();
+    }
+
+    private static double Finite(double value, double min, double max, double fallback) =>
+        double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
 }

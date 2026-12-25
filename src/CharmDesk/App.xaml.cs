@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using CharmDesk.Core;
 using CharmDesk.Native;
@@ -21,6 +22,14 @@ public partial class App : Application
     private SettingsWindow? _settingsWindow;
     private PowerScheduler? _power;
     private PowerScheduleWindow? _powerDialog;
+
+    private const string InstanceMutexName = @"Local\CharmDesk.SingleInstance";
+    private const string ShowSignalName = @"Local\CharmDesk.ShowCharm";
+    private Mutex? _instanceMutex;
+    private EventWaitHandle? _showSignal;
+
+    /// <summary>Raised when the installed charms, or which one is on the desktop, have changed.</summary>
+    public event Action? CharmsChanged;
 
     public CharmRegistry Registry => _registry;
     public SettingsManager Settings => _settingsManager;
@@ -49,6 +58,18 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // Opening CharmDesk again while it's running used to hang a second charm and add a second
+        // tray icon, with both copies overwriting each other's settings. Now it just brings the
+        // charm back, which is what someone clicking the Start menu tile again is after.
+        _instanceMutex = new Mutex(initiallyOwned: true, InstanceMutexName, out var isFirstInstance);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSignalName);
+        if (!isFirstInstance)
+        {
+            _showSignal.Set();
+            Shutdown();
+            return;
+        }
 
         GraphicsRenderTier = System.Windows.Media.RenderCapability.Tier >> 16;
         UseDwmTransparency = !string.Equals(
@@ -104,6 +125,9 @@ public partial class App : Application
 
             LaunchInitialCharm();
 
+            ThreadPool.RegisterWaitForSingleObject(_showSignal,
+                (_, _) => Dispatcher.BeginInvoke(OnShowCharmRequested), null, Timeout.Infinite, executeOnlyOnce: false);
+
             // Reconcile the persisted "start with Windows" flag with what Windows actually has
             // registered. Fire-and-forget: it only affects what the Settings checkbox shows, so
             // it must never delay the charm appearing.
@@ -132,6 +156,9 @@ public partial class App : Application
 
         if (chosen is null)
         {
+            // The last enabled charm was just deleted or switched off - take it off the desktop too.
+            CloseCharmWindow();
+
             // Two very different situations produce "no charm on screen", and a balloon tip that
             // disappears after a few seconds explains neither. The common one by far, for anyone
             // handed the share zip, is running CharmDesk.exe straight out of Windows' zip
@@ -156,9 +183,7 @@ public partial class App : Application
         _settingsManager.Current.DefaultCharmId ??= chosen.Manifest.Id;
         _settingsManager.Save();
 
-        CreateCharmWindow(chosen);
-        if (!_settingsManager.Current.CharmVisible)
-            _charmWindow?.HideCharm();
+        CreateCharmWindow(chosen, show: _settingsManager.Current.CharmVisible);
         _tray.SetCharmVisible(_settingsManager.Current.CharmVisible);
 
         ScheduleOnboardingHintIfNeeded();
@@ -202,15 +227,21 @@ public partial class App : Application
         timer.Start();
     }
 
-    private void CreateCharmWindow(CharmPackage package)
+    private void CreateCharmWindow(CharmPackage package, bool show = true)
+    {
+        CloseCharmWindow();
+        _charmWindow = new CharmWindow(package, _settingsManager, _tray);
+        if (show) _charmWindow.Show();
+    }
+
+    private void CloseCharmWindow()
     {
         // HideCharm() stops the render timer before Close(); without it, switching charms
         // mid-swing leaves the old window's DispatcherTimer (and the window itself) alive
         // until its physics happens to decay to rest.
         _charmWindow?.HideCharm();
         _charmWindow?.Close();
-        _charmWindow = new CharmWindow(package, _settingsManager, _tray);
-        _charmWindow.Show();
+        _charmWindow = null;
     }
 
     public void ActivateCharm(string id)
@@ -219,11 +250,12 @@ public partial class App : Application
         if (pkg is null) return;
 
         _settingsManager.Current.SelectedCharmId = id;
+        _settingsManager.Current.CharmVisible = true;
         _settingsManager.Save();
         CreateCharmWindow(pkg);
-        _settingsManager.Current.CharmVisible = true;
         _tray.SetCharmVisible(true);
         _tray.RefreshCharmList(_registry.LoadAll(), id);
+        CharmsChanged?.Invoke();
     }
 
     private void OnShowCharmRequested()
@@ -243,17 +275,24 @@ public partial class App : Application
         _tray.SetCharmVisible(false);
     }
 
-    /// <summary>Called by the Library/Manager windows after charms are imported, edited, or deleted.</summary>
-    public void RefreshAfterLibraryChange()
+    /// <summary>Called by the Library/Manager windows after charms are imported, edited, or deleted.
+    /// <paramref name="editedId"/> names a charm whose files changed: if it's the one on the desktop
+    /// it's re-hung, because the overlay holds its own copy of the manifest and image and would
+    /// otherwise go on showing the old ones until the next launch.</summary>
+    public void RefreshAfterLibraryChange(string? editedId = null)
     {
         var all = _registry.LoadAll();
         _tray.RefreshCharmList(all, _settingsManager.Current.SelectedCharmId);
 
         // If the active charm was deleted or disabled out from under us, fall back gracefully.
-        var stillValid = all.Any(c => c.Manifest.Enabled &&
+        var active = all.FirstOrDefault(c => c.Manifest.Enabled &&
             string.Equals(c.Manifest.Id, _settingsManager.Current.SelectedCharmId, StringComparison.OrdinalIgnoreCase));
-        if (!stillValid)
+        if (active is null || _charmWindow is null)
             LaunchInitialCharm();
+        else if (string.Equals(editedId, active.Manifest.Id, StringComparison.OrdinalIgnoreCase))
+            CreateCharmWindow(active, show: _settingsManager.Current.CharmVisible);
+
+        CharmsChanged?.Invoke();
     }
 
     public void ApplySettingsToCharm() => _charmWindow?.ApplySettingsChanged();
@@ -312,6 +351,7 @@ public partial class App : Application
         // Exiting drops any pending shut down or sleep: it only ever runs while CharmDesk is open.
         _power?.Dispose();
         _tray?.Dispose();
+        _instanceMutex?.Dispose();
         base.OnExit(e);
     }
 }

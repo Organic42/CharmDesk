@@ -9,8 +9,9 @@ two code paths, matching the same packaged/unpackaged split as `StartupManager`:
 - **Unpackaged / shared zip:** Store purchases aren't possible without package identity, so this
   opens a donation page in the browser instead.
 
-Two things need to be filled in before either path works for real. Until then everything fails
-soft - the buttons just don't do anything useful, nothing crashes.
+Two things need to be filled in before either path works for real. Until then the tip jar is hidden
+completely, in Settings and About, so nobody meets a button that does nothing. Each version shows it
+automatically once its own placeholders are replaced.
 
 ## 1. The three Consumable add-ons (for the Store path)
 

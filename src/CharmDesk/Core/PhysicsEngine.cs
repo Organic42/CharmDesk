@@ -231,7 +231,8 @@ public sealed class PhysicsEngine
         Math.Abs(ThetaVelocity) < 0.04 &&
         Math.Abs(RadiusVelocity) < 0.8 &&
         Math.Abs(SpinVelocity) < 0.04 &&
-        Math.Abs(Theta) < 0.02;
+        Math.Abs(Theta) < 0.02 &&
+        Math.Abs(Radius - Settings.StringLength) < 1.0;
 
     /// <summary>Zeroes out the small leftover residual (sub-threshold angle/velocity) once
     /// <see cref="IsAtRest"/> is true, so the charm settles to an exact, clean rest pose instead

@@ -60,7 +60,14 @@ public static class TipJarManager
     /// <summary>True when running with package identity, so the Store purchase APIs are usable
     /// at all. Reuses the same check <see cref="StartupManager"/> already does for the same
     /// reason (StartupTask and Store purchases both require package identity).</summary>
-    public static bool IsNativePurchaseAvailable => StartupManager.IsPackaged;
+    public static bool IsNativePurchaseAvailable => StartupManager.IsPackaged && StoreIds.Values.All(id => !id.StartsWith("REPLACE_"));
+
+    /// <summary>True for the plain download once a real donation page has been filled in.</summary>
+    public static bool IsExternalTipAvailable => !StartupManager.IsPackaged && !ExternalTipUrl.Contains("example.com");
+
+    /// <summary>Whether to show the tip jar at all. It stays hidden until the placeholders above are
+    /// replaced: buttons that lead nowhere are confusing, and the Store rejects apps that have them.</summary>
+    public static bool IsAvailable => IsNativePurchaseAvailable || IsExternalTipAvailable;
 
     /// <summary>Looks up live prices for the three tip tiers from the Store. Returns an empty
     /// list if unpackaged, offline, or the app isn't associated with a Partner Center listing
@@ -102,7 +109,9 @@ public static class TipJarManager
 
     /// <summary>Opens the Store's native purchase dialog for the given tier. Microsoft handles
     /// the actual charge - CharmDesk never sees payment details, same as any Store purchase.</summary>
-    public static async Task<TipResult> RequestTipAsync(TipTier tier)
+    /// <param name="ownerWindow">Handle of the window the purchase dialog belongs to. Required by the
+    /// Store for desktop apps: without it the purchase fails instead of showing a dialog.</param>
+    public static async Task<TipResult> RequestTipAsync(TipTier tier, IntPtr ownerWindow)
     {
         if (!IsNativePurchaseAvailable)
             return new TipResult(TipOutcome.NotAvailable, "Native tipping needs the Microsoft Store version of CharmDesk.");
@@ -114,6 +123,7 @@ public static class TipJarManager
         try
         {
             var context = global::Windows.Services.Store.StoreContext.GetDefault();
+            WinRT.Interop.InitializeWithWindow.Initialize(context, ownerWindow);
             var purchase = await context.RequestPurchaseAsync(storeId);
 
             switch (purchase.Status)

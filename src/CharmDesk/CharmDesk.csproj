@@ -34,20 +34,19 @@
     <!-- Identity metadata: surfaces in the exe's file properties, and should be kept in step
          with Package.appxmanifest's Identity/Version (which uses a 4-part x.y.z.0 form, with
          the revision reserved by the Store). -->
-    <Version>1.0.1</Version>
-    <AssemblyVersion>1.0.1.0</AssemblyVersion>
-    <FileVersion>1.0.1.0</FileVersion>
+    <Version>1.0.2</Version>
+    <AssemblyVersion>1.0.2.0</AssemblyVersion>
+    <FileVersion>1.0.2.0</FileVersion>
     <Product>CharmDesk</Product>
     <Authors>Sarthak Wage</Authors>
     <Company>Organic42</Company>
     <Description>Collectible pixel-art charms that hang off the edge of your desktop with real physics.</Description>
     <Copyright>Copyright © 2026 Sarthak Wage</Copyright>
-    <!-- Framework-dependent by default: the app (~5K LOC) doesn't need its own copy of the
-         .NET+WPF runtime bundled in. A self-contained single-file publish was ~163MB; this
-         drops the published output to a few MB and relies on the .NET 8 Desktop Runtime being
-         present (which the Microsoft Store installs automatically as an MSIX dependency once
-         this ships there - see the packaging project when that's set up). IL trimming only
-         applies to self-contained deployments, so it's intentionally not used here. -->
+    <!-- Framework-dependent by default, for dev runs only: it needs the .NET 8 Desktop Runtime
+         already on the machine. Everything handed to users is published self-contained instead
+         (packaging/build-msix.ps1 and build-share-zip.ps1). That includes the Store package:
+         the Store does NOT install the .NET Desktop Runtime for an MSIX, so a framework-dependent
+         package fails to start on a clean PC and fails certification with it. -->
     <SelfContained>false</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <!-- WPF's text/font engine (typography + script analysis for text layout) depends on

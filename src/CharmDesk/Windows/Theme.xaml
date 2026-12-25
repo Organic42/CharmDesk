@@ -94,7 +94,8 @@
         <Setter Property="Padding" Value="14"/>
     </Style>
 
-    <!-- Buttons: pill-shaped, tactile press (translate down on click) -->
+    <!-- Buttons: pill-shaped, tactile press (translate down on click). The corner radius is half the
+         standard button height: WPF stretches a larger one into an oval on wide buttons. -->
     <Style TargetType="Button">
         <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
@@ -110,7 +111,7 @@
                     <Border x:Name="bd" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="999"
+                            CornerRadius="17"
                             RenderTransformOrigin="0.5,0.5">
                         <Border.RenderTransform>
                             <TranslateTransform Y="0"/>
@@ -120,7 +121,9 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="{StaticResource SurfaceHoverBrush}"/>
+                            <!-- Fades rather than swapping the background: a fixed light hover colour
+                                 left white text unreadable on every coloured button. -->
+                            <Setter TargetName="bd" Property="Opacity" Value="0.8"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="bd" Property="RenderTransform">
